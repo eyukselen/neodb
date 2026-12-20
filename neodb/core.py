@@ -1,3 +1,6 @@
+_MISSING = object()
+
+
 class NeoDB:
     """An in-memory database that manages named collections.
 
@@ -89,20 +92,66 @@ class NeoCollection:
         self.indexes = dict()
         self.reverse_indexes = dict()
 
-    def get(self, key):
-        """Retrieves the value for a given key.
+    def __getitem__(self, key):
+        """Return the stored value, or raise KeyError if the key is missing.
+        Behaves like a python dict. `col["missing"]` raises, `col["present"]` returns the value.
+        This is the one-operation way to tell a missing key from a stored None.
 
         Args:
             key: The key to look up.
 
         Returns:
-            The stored value, or None if the key does not exist.
+            The stored value
         """
-        record_value = self.records.get(key, None)
-        return record_value
+        return self.records[key]
+
+    def __contains__(self, key):
+        """Return True if the key exists, even when its stored value is None.
+        Behaves like a python dict. `"k" in col` is a membership test on keys only.
+
+        Args:
+            key: The key to look up.
+
+        Returns:
+            True if key exists, False otherwise.
+        """
+        return key in self.records
+
+    def __delitem__(self, key):
+        """Behaves like a python dict: del col[key] raises KeyError if the key is missing.
+
+        Args:
+            key: The key to delete.
+        """
+
+        value = self.records.pop(key, _MISSING)
+        if value is _MISSING:
+            raise KeyError(key)
+        self._delete_indexes(key)
+
+    def get(self, key, default=None):
+        """Retrieves the value for a given key.
+
+        Behaves like a python dict. `get()` never raises. Returns `default` (None by default).
+        `get()` alone cannot distinguish "missing" from "None as stored value" —
+        exactly like `dict.get`. Use `key in collection` for that, or
+        `collection[key]` to get a KeyError on a missing key.
+
+        Args:
+            key: The key to look up.
+            default: Value returned when the key is missing. Defaults to None.
+
+        Returns:
+            The stored value (which may be None), or ``default``.
+        """
+        return self.records.get(key, default)
 
     def put(self, key, value, indexes=None):
         """Stores a value under the given key with optional indexes.
+
+        The record and its indexes are updated together. If anything in the
+        arguments is unusable (e.g. an unhashable key or index value),
+        TypeError is raised before the collection is modified at all.
 
         If the key already exists, the old value and its indexes are
         replaced. Index entries are automatically maintained.
@@ -113,12 +162,23 @@ class NeoCollection:
             indexes: An optional dictionary of ``{index_name: index_value}``
                 pairs for indexing the record. Defaults to None.
         """
-        self._delete_indexes(key)
-        self.records[key] = value
+        # --- stage: may raise, mutates nothing -----------------------------
+        # Building these dicts hashes every key and index value, so an
+        # unhashable argument raises TypeError here. index_name is already a
+        # dict key of `indexes`, so only key and index_value need checking.
+        staged_record = {key: value}
+        staged_indexes = {}
         if indexes:
             for index_name, index_value in indexes.items():
-                self.indexes.setdefault(index_name, dict()).setdefault(index_value, set()).add(key)
-                self.reverse_indexes.setdefault(key, dict())[index_name] = index_value
+                staged_indexes[index_name] = {index_value: key}
+
+        # commit cannot raise, record and indexes change together
+        self._delete_indexes(key)
+        self.records.update(staged_record)
+        for index_name, entries in staged_indexes.items():
+            for index_value, k in entries.items():
+                self.indexes.setdefault(index_name, {}).setdefault(index_value, set()).add(k)
+                self.reverse_indexes.setdefault(key, {})[index_name] = index_value
 
     def _delete_indexes(self, key):
         """Removes all index entries associated with a key.
@@ -142,14 +202,20 @@ class NeoCollection:
     def delete(self, key):
         """Deletes a record and cleans up its indexes.
 
+        Behaves like a python dict.pop, this never raises for a missing key.
+        Returns True if the key existed, False otherwise.
+
         Args:
             key: The key to delete.
 
         Returns:
             True if the key existed and was deleted, False otherwise.
         """
+        value = self.records.pop(key, _MISSING)
+        if value is _MISSING:
+            return False
         self._delete_indexes(key)
-        return self.records.pop(key, None) is not None
+        return True
 
     def find_keys(self, index_name, index_value):
         """Finds all keys matching a given index name and value.
@@ -162,4 +228,4 @@ class NeoCollection:
             A set of keys matching the index, or an empty set if no
             match is found.
         """
-        return self.indexes.get(index_name, {}).get(index_value, set())
+        return set(self.indexes.get(index_name, {}).get(index_value, set()))  # return a shallow copy deliberately
