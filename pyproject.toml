@@ -1,11 +1,11 @@
 [project]
 name = "neodb"
 dynamic = ["version"]
-description = "a simple library for Key Value Store Database"
+description = "A small embedded key-value store for Python, with indexing capability."
 readme = "README.md"
 authors = [{name="eyukselen"}]
 license = {file = "LICENSE"}
-keywords = ["database", "document store", "key value", "key-value store"]
+keywords = ["database", "key value", "key-value store", "embedded database", "nosql", "indexing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Operating System :: OS Independent",
